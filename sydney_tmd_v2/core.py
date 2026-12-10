@@ -30,7 +30,7 @@ PROTOCOL = dict(schema=2, minimum_rates=RATES, maximum_gap_ms=500,
                 boundaries="[start,end); final sample plus median positive interval",
                 duplicates="quality counts all rows; features use first finite vector per timestamp")
 DEPENDENCIES = ("numpy", "pandas", "scipy", "scikit-learn", "xgboost", "optuna",
-                "joblib", "matplotlib", "pyarrow", "sqlalchemy")
+                "joblib", "matplotlib", "pyarrow", "sqlalchemy", "onnx", "skl2onnx")
 
 
 def digest(value):

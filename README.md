@@ -2,9 +2,9 @@
 
 Sydney-only transport-mode experiments driven by one JSON file. The pipeline
 prepares a frozen input snapshot, compares configurable window lengths using
-nested validation, and saves held-out metrics and charts to local run storage
-and MLflow. It implements [PLAN.md](PLAN.md), building on the sensor processing
-of `../sydney-tmd-v1`.
+nested validation, and saves held-out metrics, charts, and ONNX models to
+local run storage and MLflow. It implements [PLAN.md](PLAN.md), building on the
+sensor processing of `../sydney-tmd-v1`.
 
 The CLI, Docker image, and Compose services are implemented. The synthetic
 end-to-end test passes. A full production experiment and container launch have
@@ -23,10 +23,9 @@ docker compose build study
 docker compose run --rm study
 ```
 
-Rebuild `study` after changing the project code; `up --build mlflow` rebuilds
-only the MLflow service. A completed run made with an older study image keeps
-its original reports and artifacts, so use a new run ID to generate the new
-confusion-matrix PNGs.
+Rebuild `study` after changing the project code. `up --build mlflow` rebuilds
+the MLflow service. Use a new run ID to generate ONNX models with the updated
+study image.
 
 Open <http://127.0.0.1:5000> for the MLflow UI. The default experiment name
 is `Sydney TMD V2`. Set `SYDNEY_TMD_MLFLOW_PORT` if port 5000 is occupied.
@@ -122,7 +121,7 @@ directory:
 
 ```powershell
 python -m venv .venv
-.venv/Scripts/python -m pip install -e . pytest
+.venv/Scripts/python -m pip install -e ".[test]"
 .venv/Scripts/python -m pytest -q
 ```
 
@@ -134,9 +133,10 @@ The `--no-mlflow` option is for local tests only.
 Each `runs/<run-id>/` contains the resolved experiment, source fingerprints,
 eligible raw sessions and sidecars under `snapshot/sha256/`, exclusion and
 cohort manifests, frozen session splits, feature tables, Optuna study
-histories, held-out predictions, and `reports/`. The report includes metric,
-per-class, participant, confusion-matrix, and prediction CSVs; a
-machine-readable summary; and `macro-f1.png`. For each fixed window and the
+histories, held-out predictions, fitted ONNX models, and `reports/`. The report
+includes CSVs for metrics, per-class results, participants, confusion matrices,
+and predictions. It also includes a machine-readable summary and
+`macro-f1.png`. For each fixed window and the
 selected-window result, `reports/confusion-<result>-normalized.png` shows
 row-normalized percentages and `reports/confusion-<result>-counts.png` shows
 raw window counts. Each chart has one panel per seed, with the configured
@@ -146,3 +146,17 @@ When bootstrap is enabled, the report also includes per-window sample CSVs
 and 95% intervals on the macro-F1 chart. MLflow
 shows a parent experiment run and child tuning/result runs with metrics and
 artifacts. Optuna trials remain histories within study runs.
+
+`evaluate` and `all` save one ONNX model per outer fold, seed, and window at
+`runs/<run-id>/outer/fold-<index>-seed-<seed>/model-w<seconds>.onnx`. MLflow
+stores each file under `models/` in the corresponding held-out result run.
+Use `selected_window` in the fold's `selection.json` to find the model for its
+selected-window result.
+
+Each model takes a `features` tensor with one row of `float32` window features
+per prediction, in the order recorded in the model's `feature_names` metadata.
+Use `NaN` for missing values. The model applies the fitted median imputation
+and missing-value indicators. It returns an `int64` `label` vector and a
+`float32` `probabilities` matrix with columns in ascending class code order.
+The `labels` metadata maps class names to codes, and `window_seconds` records
+the feature window duration.

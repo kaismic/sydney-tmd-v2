@@ -15,6 +15,7 @@ from sklearn.utils.class_weight import compute_sample_weight
 from xgboost import XGBClassifier
 
 from .core import atomic_write, digest, file_hash, read_json, verify_prepared, write_json
+from .export import export_model
 
 
 def score(actual, predicted, config):
@@ -170,6 +171,8 @@ def evaluate(run, log, tracking):
     identity, _ = verify_prepared(run)
     config = identity["configuration"]
     windows = config["windows_seconds"]
+    model_names = {w: f"model-w{w}.onnx" for w in windows}
+    result_names = ("selection.json", "predictions.parquet")
     frames = {w: pd.read_parquet(run / f"features-{w}.parquet") for w in windows}
     splits = read_json(run / "splits.json")
     bundles = []
@@ -178,9 +181,7 @@ def evaluate(run, log, tracking):
         directory = run / "outer" / f"fold-{index:03d}-seed-{seed}"
         if _bundle(directory):
             log.event("outer result cache hit", fold=fold_id, seed=seed)
-            with tracking.child(f"result-{fold_id}-seed-{seed}", "heldout_result"):
-                tracking.file(directory / "selection.json", "results")
-                tracking.file(directory / "predictions.parquet", "results")
+            selected = read_json(directory / "selection.json")["selected_window"]
         else:
             winners = {}
             for w in windows:
@@ -206,16 +207,20 @@ def evaluate(run, log, tracking):
                 rows.append(prediction.assign(result=str(w)))
                 if w == selected:
                     rows.append(prediction.assign(result="selected"))
+                log.task("export ONNX model", fold=fold_id, seed=seed, window=w)
+                export_model(estimator, directory / model_names[w], config, w)
             write_json(directory / "selection.json", {"fold": fold_id, "seed": seed,
                                                        "selected_window": selected, "winners": winners})
             atomic_write(directory / "predictions.parquet",
                          lambda p: pd.concat(rows, ignore_index=True).to_parquet(p, index=False))
             write_json(directory / "complete.json", {"files": {
-                name: file_hash(directory / name) for name in ("selection.json", "predictions.parquet")}})
-            with tracking.child(f"result-{fold_id}-seed-{seed}", "heldout_result"):
-                tracking.params({"seed": seed, "outer_fold": fold_id, "selected_window": selected})
-                tracking.file(directory / "selection.json", "results")
-                tracking.file(directory / "predictions.parquet", "results")
+                name: file_hash(directory / name) for name in (*result_names, *model_names.values())}})
+        with tracking.child(f"result-{fold_id}-seed-{seed}", "heldout_result"):
+            tracking.params({"seed": seed, "outer_fold": fold_id, "selected_window": selected})
+            for name in result_names:
+                tracking.file(directory / name, "results")
+            for name in model_names.values():
+                tracking.file(directory / name, "models")
         bundles.append(directory.relative_to(run).as_posix())
         log.event("outer fold complete", completed=index + 1, total=len(splits["outer"]),
                   fold=fold_id, seed=seed)

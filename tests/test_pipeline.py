@@ -3,16 +3,18 @@ import shutil
 from contextlib import contextmanager
 
 import numpy as np
+import onnxruntime as ort
 import pandas as pd
 import pytest
 from matplotlib.figure import Figure
 
 from sydney_tmd_v2.cli import main
 from sydney_tmd_v2.config import validate_config
-from sydney_tmd_v2.core import FEATURES, read_json
+from sydney_tmd_v2.core import FEATURES, file_hash, read_json
 from sydney_tmd_v2.data import extract, make_splits
+from sydney_tmd_v2.export import export_model
 from sydney_tmd_v2.reporting import confusion_chart, confusion_chart_names, report
-from sydney_tmd_v2.training import model
+from sydney_tmd_v2.training import evaluate, model
 
 
 def test_config_rejects_invalid_cross_validation_and_unknown_features():
@@ -72,6 +74,39 @@ def test_both_model_families_accept_binary_labels():
         estimator = model(params, 7, 1, 2)
         estimator.fit(np.array([[0.], [1.], [0.1], [1.1]]), [0, 1, 0, 1])
         assert estimator.predict([[0.], [1.]]).shape == (2,)
+
+
+@pytest.mark.parametrize("family", ["xgboost", "random_forest"])
+@pytest.mark.parametrize("class_count", [2, 3])
+@pytest.mark.filterwarnings("ignore:Skipping features without any observed values:UserWarning")
+def test_onnx_matches_fitted_pipeline(tmp_path, family, class_count):
+    features = ["magnetometer#mean", "accelerometer#minimum", "gyroscope#range", "accelerometer#range"]
+    config = {"feature_names": features, "labels": {f"mode-{i}": i for i in range(class_count)}}
+    rng = np.random.default_rng(7)
+    values = rng.normal(size=(180, len(features))).astype(np.float32)
+    values[::3, 0] = np.nan
+    values[:, 2] = np.nan
+    labels = np.digitize(values[:, 1] + 2 * np.isnan(values[:, 0]), [-0.6, 0.8][:class_count - 1])
+    estimator = model({"family": family, "n_estimators": 30, "max_depth": 3}, 7, 1, class_count)
+    estimator.fit(pd.DataFrame(values, columns=features), labels)
+
+    probes = np.vstack([values, np.array([[np.nan, np.nan, np.nan, np.nan], [0.1, 0.3, 0.5, np.nan]],
+                                         dtype=np.float32)])
+    path = tmp_path / "model.onnx"
+    export_model(estimator, path, config, 4)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+    predicted, probabilities = session.run(["label", "probabilities"], {"features": probes})
+    metadata = session.get_modelmeta().custom_metadata_map
+    assert json.loads(metadata["feature_names"]) == features
+    assert json.loads(metadata["labels"]) == config["labels"]
+    assert metadata["window_seconds"] == "4"
+    assert predicted.dtype == np.int64
+    assert probabilities.dtype == np.float32
+    test = pd.DataFrame(probes, columns=features)
+    np.testing.assert_array_equal(predicted, estimator.predict(test))
+    np.testing.assert_allclose(probabilities, estimator.predict_proba(test), rtol=1e-5, atol=1e-6)
 
 
 def test_confusion_charts_show_each_seed_dynamic_labels_and_zero_support(tmp_path, monkeypatch):
@@ -147,6 +182,13 @@ def test_small_end_to_end_experiment_with_snapshot_and_report(tmp_path):
     assert all((run / file["snapshot"]).exists() for item in snapshot for file in item["files"])
     assert {x["exclusion"] for x in read_json(run / "cohort.json")["exclusions"]} == {
         "non_AU", "unsupported_class"}
+    [bundle] = read_json(run / "evaluated.json")["bundles"]
+    directory = run / bundle
+    files = read_json(directory / "complete.json")["files"]
+    model_names = {"model-w4.onnx", "model-w6.onnx"}
+    assert {path.name for path in directory.glob("*.onnx")} == model_names
+    assert all(file_hash(directory / name) == files[name] for name in model_names)
+    fit_times = file_hash(run / "fit-times.jsonl")
     summary = read_json(run / "reports" / "study-summary.json")
     assert set(summary["results"]) == {"4", "6", "selected"}
     assert summary["results"]["4"]["intervals"]["macro_f1"]["low"] >= 0
@@ -172,8 +214,11 @@ def test_small_end_to_end_experiment_with_snapshot_and_report(tmp_path):
             yield self
             self.child_name = None
 
-        def file(self, path, artifact_path):
+        def file(self, path, artifact_path=None):
             self.files.append((self.child_name, path.name, artifact_path))
+
+        def params(self, values):
+            pass
 
     class SilentLog:
         def event(self, *args, **kwargs):
@@ -185,3 +230,15 @@ def test_small_end_to_end_experiment_with_snapshot_and_report(tmp_path):
         for name in confusion_chart_names(result):
             assert (None, name, "reports") in tracking.files
             assert (f"summary-{result}", name, "charts") in tracking.files
+
+    tracking = RecordingTracking()
+    evaluate(run, SilentLog(), tracking)
+    assert file_hash(run / "fit-times.jsonl") == fit_times
+    assert all(file_hash(directory / name) == files[name] for name in model_names)
+    selection = read_json(directory / "selection.json")
+    child = f"result-{selection['fold']}-seed-{selection['seed']}"
+    assert {name for run_name, name, path in tracking.files if (run_name, path) == (child, "models")} == model_names
+
+    (directory / "model-w4.onnx").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="Corrupt completed artifact: .*model-w4.onnx"):
+        evaluate(run, SilentLog(), tracking)

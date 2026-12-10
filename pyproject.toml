@@ -8,9 +8,14 @@ version = "0.1.0"
 description = "Sydney-only configurable transport-mode experiments with MLflow"
 requires-python = ">=3.12"
 dependencies = [
-  "numpy>=2", "pandas>=2.2", "scikit-learn>=1.6", "xgboost>=3",
-  "optuna>=4", "matplotlib>=3.9", "pyarrow>=18", "mlflow>=3.15,<4"
+  # skl2onnx 1.20 imports estimators removed in scikit-learn 1.10.
+  "numpy>=2", "pandas>=2.2", "scikit-learn>=1.6,<1.10", "xgboost>=3",
+  "optuna>=4", "matplotlib>=3.9", "pyarrow>=18", "mlflow>=3.15,<4",
+  "onnx>=1.16", "skl2onnx>=1.20"
 ]
+
+[project.optional-dependencies]
+test = ["pytest", "onnxruntime>=1.20"]
 
 [project.scripts]
 sydney-tmd-v2 = "sydney_tmd_v2.cli:main"
