@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import KFold, StratifiedKFold
 
-from .core import (FEATURES, PROTOCOL, RATES, SENSORS, atomic_write,
+from .core import (DEFAULT_FEATURES, FEATURES, PROTOCOL, RATES, SENSORS, atomic_write,
                    code_fingerprint, digest, environment, file_hash, read_json,
                    verify_prepared, write_json)
 
@@ -81,7 +81,7 @@ def load_session(path, labels, minimum_seconds):
     return record, frame, None
 
 
-def extract(frame, seconds, feature_names=FEATURES):
+def extract(frame, seconds, feature_names=DEFAULT_FEATURES):
     """Preserve reference boundaries, gap checks, feature ordering and float32 storage."""
     times = frame.ts.to_numpy(dtype=np.int64)
     diffs = np.diff(times)
@@ -102,8 +102,7 @@ def extract(frame, seconds, feature_names=FEATURES):
             if len(t) < RATES[sensor] * seconds or np.diff(np.r_[start, t, stop]).max() > 500:
                 break
             values = values[np.r_[True, np.diff(t) > 0]]
-            stats = [np.mean(values), np.std(values, ddof=0), np.ptp(values), np.min(values)]
-            features.extend(stats if sensor != "magnetometer" else stats[1:])
+            features.extend([np.mean(values), np.std(values, ddof=0), np.ptp(values), np.min(values)])
         else:
             rows.append(dict(window_start_ms=start, window_end_ms=stop,
                              **dict(zip(FEATURES, np.asarray(features, dtype=np.float32)))))

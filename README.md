@@ -109,8 +109,11 @@ The other supported strategies are `participant_lopo` and
 `manual_participant_group` object with disjoint `train` and `test` participant
 ID lists. Splits and transport training fractions keep whole sessions
 together. Custom `labels` map selected Sydney `vehicle_type` values to
-contiguous integer codes starting at zero. `feature_names` selects registered
-sensor features; new feature computations require code.
+contiguous integer codes starting at zero. `feature_names` selects the model's
+input columns in training order. Accelerometer, gyroscope, and magnetometer
+each support `mean`, `standard_deviation`, `range`, and `minimum` of the sensor
+magnitude. The default 11-feature experiment excludes `magnetometer#mean`.
+Include it explicitly to use the magnetometer mean.
 
 ## Local development and outputs
 

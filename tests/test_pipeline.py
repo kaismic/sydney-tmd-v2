@@ -3,13 +3,14 @@ import shutil
 from contextlib import contextmanager
 
 import numpy as np
+import pandas as pd
 import pytest
 from matplotlib.figure import Figure
 
 from sydney_tmd_v2.cli import main
 from sydney_tmd_v2.config import validate_config
-from sydney_tmd_v2.core import read_json
-from sydney_tmd_v2.data import make_splits
+from sydney_tmd_v2.core import FEATURES, read_json
+from sydney_tmd_v2.data import extract, make_splits
 from sydney_tmd_v2.reporting import confusion_chart, confusion_chart_names, report
 from sydney_tmd_v2.training import model
 
@@ -23,6 +24,27 @@ def test_config_rejects_invalid_cross_validation_and_unknown_features():
     with pytest.raises(ValueError, match="overlap"):
         validate_config({"evaluation_strategy": "manual_participant_group",
                          "manual_participant_group": {"train": ["a"], "test": ["a"]}})
+
+
+def test_magnetometer_mean_is_opt_in_and_follows_configured_column_order():
+    session = pd.DataFrame({
+        "ts": np.arange(50) * 20,
+        "ax": 2., "ay": 0., "az": 0.,
+        "gx": 3., "gy": 0., "gz": 0.,
+        "mx": np.arange(50), "my": 0., "mz": 0.,
+    })
+    default_features = validate_config({})["feature_names"]
+    assert len(default_features) == 11
+    assert "magnetometer#mean" not in extract(session, 1)[0]
+
+    for names in (["magnetometer#mean", "accelerometer#minimum", "gyroscope#range"],
+                  FEATURES[::-1]):
+        features = validate_config({"feature_names": names})["feature_names"]
+        frame, _ = extract(session, 1, features)
+        assert frame.columns.tolist()[2:] == names
+        assert frame["magnetometer#mean"].tolist() == [24.5]
+        assert frame["accelerometer#minimum"].tolist() == [2.]
+        assert frame["gyroscope#range"].tolist() == [0.]
 
 
 def test_session_split_keeps_sessions_together_and_samples_per_seed():

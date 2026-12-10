@@ -5,13 +5,13 @@ import json
 import math
 from pathlib import Path
 
-from .core import DEFAULT_LABELS, DEFAULT_SEEDS, DEFAULT_WINDOWS, FEATURES
+from .core import DEFAULT_FEATURES, DEFAULT_LABELS, DEFAULT_SEEDS, DEFAULT_WINDOWS, FEATURES
 
 STRATEGIES = ("participant_lopo", "manual_participant_group", "session_train_test_split")
 METRICS = ("macro_f1", "balanced_accuracy")
 FAMILIES = ("xgboost", "random_forest")
 DEFAULTS = {
-    "feature_names": FEATURES,
+    "feature_names": DEFAULT_FEATURES,
     "windows_seconds": list(DEFAULT_WINDOWS),
     "seeds": list(DEFAULT_SEEDS),
     "individual_transport_training_ratios": None,

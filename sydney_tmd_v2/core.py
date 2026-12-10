@@ -16,9 +16,8 @@ SENSORS = {"accelerometer": ("ax", "ay", "az"),
            "gyroscope": ("gx", "gy", "gz"), "magnetometer": ("mx", "my", "mz")}
 RATES = {"accelerometer": 30, "gyroscope": 4, "magnetometer": 2}
 FEATURES = [f"{sensor}#{stat}" for sensor in SENSORS
-            for stat in (("mean", "standard_deviation", "range", "minimum")
-                         if sensor != "magnetometer" else
-                         ("standard_deviation", "range", "minimum"))]
+            for stat in ("mean", "standard_deviation", "range", "minimum")]
+DEFAULT_FEATURES = [name for name in FEATURES if name != "magnetometer#mean"]
 PROTOCOL = dict(schema=2, minimum_rates=RATES, maximum_gap_ms=500,
                 sensor_units={"accelerometer": "m/s^2", "gyroscope": "rad/s",
                               "magnetometer": "microtesla"},
